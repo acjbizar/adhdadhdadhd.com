@@ -9,7 +9,7 @@
     <meta name="twitter:card" content="summary">
     <meta name="twitter:creator" content="@ACJ">
     <meta name="twitter:site" content="@ACJ">
-    <meta name="viewport" content="initial-scale=1.0,shrink-to-fit=no,width=device-width">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta property="fb:admins" content="509248955">
     <meta property="og:description" content="Website + domain name, 2014. Click or tap to play.">
     <meta property="og:image" content="https://adhdadhdadhd.com/apple-touch-icon-precomposed.png">
@@ -24,9 +24,20 @@
     <link rel="manifest" href="https://adhdadhdadhd.com/manifest.webmanifest">
     <link rel="shortcut icon" href="https://adhdadhdadhd.com/favicon.ico" sizes="16x16 32x32 48x48 64x64">
     <style>
-        *{border:none;margin:0;outline:0;padding:0;text-decoration:none}
-        html{background:#cf1;overflow:hidden}
-        #start{font-size:50vmin;height:100%;height:100vh;line-height:1;line-height:100vh;text-align:center}
+        html,body{height:100%;margin:0;overflow:hidden;background:#cf1;overscroll-behavior:none}
+        #artwork{appearance:none;-webkit-appearance:none;background:transparent;border:0;bottom:0;color:#000;cursor:pointer;display:block;font:inherit;height:100%;left:0;margin:0;padding:0;position:fixed;right:0;top:0;width:100%;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+        #content{display:none;width:100%;height:100%;image-rendering:pixelated}
+        #start{display:block;font-size:50vmin;line-height:100vh;text-align:center}
+        #notice{bottom:1.5em;display:block;font:normal 1rem/1.5 sans-serif;left:1em;position:absolute;right:1em;text-align:center}
+        #artwork:disabled{color:#000;cursor:default;opacity:1}
+        #artwork.running #content{display:block}
+        #artwork.running #start,#artwork.running #notice{display:none}
+        #artwork::-moz-focus-inner{border:0;padding:0}
+        #artwork:focus{outline:2px solid #fff;outline-offset:-4px;box-shadow:inset 0 0 0 6px #000}
+        #artwork:focus:not(:focus-visible){outline:none;box-shadow:none}
+        #artwork:focus::after{border:2px solid #000;bottom:2px;content:"";left:2px;pointer-events:none;position:absolute;right:2px;top:2px}
+        #artwork:focus:not(:focus-visible)::after{display:none}
+        #artwork noscript{bottom:1.5em;left:1em;position:absolute;right:1em;text-align:center}
     </style>
     <script type="application/ld+json">
         {
@@ -51,201 +62,243 @@
 </head>
 <body id="top">
 <audio id="sound1" preload="auto" src="audio/ADHDADHDADHD.ogg"></audio>
-<div id="start">▶</div>
-<noscript>Requires <i>JavaScript</i> support.</noscript>
-<canvas id="content" role="main">Requires <code>canvas</code> support.</canvas>
-<script async src="https://www.googletagmanager.com/gtag/js?id=UA-6227584-61"></script>
+<button id="artwork" type="button" aria-label="Play artwork" aria-describedby="warning status" disabled>
+    <canvas id="content" aria-hidden="true"></canvas>
+    <span id="start" aria-hidden="true">▶</span>
+    <span id="notice">
+        <span id="warning">Rapid, high-contrast animation and repetitive audio. Click or tap again or press Esc to stop.</span>
+        <span id="status" role="status">Loading…</span>
+    </span>
+    <noscript>Requires JavaScript support.</noscript>
+</button>
 <script>
-    "use strict";
+    (function () {
+        "use strict";
 
-    var canvas;
-    var c;
-    var audio;
-    var height;
-    var width;
-    var backingStoreRatio;
-    var ratio;
-    var images = {};
-    var colors = ['#ccff11', '#000000', '#ffffff'];
-    var sizes = [8, 48, 208, 1008];
-    var chars = ['a', 'd', 'h', 'd'];
-    var knop;
+        var artwork = document.getElementById("artwork");
+        var canvas = document.getElementById("content");
+        var audio = document.getElementById("sound1");
+        var status = document.getElementById("status");
+        var context;
+        var images = {};
+        var colors = ["#ccff11", "#000000", "#ffffff"];
+        var sizes = [8, 48, 208, 1008];
+        var chars = ["a", "d", "h", "d"];
+        var letters = {a: "0041", d: "0044", h: "0048"};
+        var FRAME = 1000 / 60;
+        var width = 0, height = 0;
+        var ready = false, running = false, failed = false, soundFailed = false;
+        var pending = null, lastTime = null, elapsed = 0, session = 0;
 
-    function loadImages(sources, callback) {
-        var loadedImages = 0;
-        var numImages = sources.length;
+        var requestFrame = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
+        var cancelFrame = window.cancelAnimationFrame || window.webkitCancelAnimationFrame;
+        if (!requestFrame || !cancelFrame) {
+            requestFrame = function (callback) {
+                return window.setTimeout(function () { callback(new Date().getTime()); }, FRAME);
+            };
+            cancelFrame = function (id) { window.clearTimeout(id); };
+        }
 
-        for(var src in sources) {
-            images[src] = new Image();
-            images[src].onload = function() {
-                if(++loadedImages >= numImages) {
-                    callback(images);
+        function choose(values) {
+            return values[Math.floor(Math.random() * values.length)];
+        }
+
+        function draw() {
+            var color = choose(colors);
+            var d = choose(sizes);
+            var letter = choose(chars);
+            var x = Math.round((Math.random() * (width + d) - d) / 8) * 8;
+            var y = Math.round((Math.random() * (height + d) - d) / 8) * 8;
+            var key = letter + d + color.slice(1);
+            context.fillStyle = color;
+            if (Math.random() > 0.125) {
+                context.drawImage(images[key], x, y, d, d);
+            } else {
+                context.fillRect(x, y, d, d);
+            }
+        }
+
+        function resize() {
+            var w = artwork.clientWidth || window.innerWidth || document.documentElement.clientWidth;
+            var h = artwork.clientHeight || window.innerHeight || document.documentElement.clientHeight;
+            if (!w || !h || (w === width && h === height)) { return; }
+            width = w;
+            height = h;
+            // Glyphs already have the exact intended pixel dimensions.
+            // One backing pixel per CSS pixel preserves their scale and
+            // eight-pixel placement grid on high-density screens as well.
+            canvas.width = width;
+            canvas.height = height;
+            context.imageSmoothingEnabled = false;
+        }
+
+        function resetClock() {
+            lastTime = null;
+            elapsed = 0;
+        }
+
+        function cancel() {
+            if (pending !== null) {
+                cancelFrame.call(window, pending);
+                pending = null;
+            }
+            resetClock();
+        }
+
+        function schedule() {
+            if (running && !document.hidden && pending === null) {
+                pending = requestFrame.call(window, frame);
+            }
+        }
+
+        function repeatAudio() {
+            // The original work repeats the first second, not the full
+            // 2.39-second recording. Seek without repeatedly calling play().
+            if (running && !document.hidden && !soundFailed && audio.currentTime >= 1) {
+                try { audio.currentTime = 0; } catch (error) {}
+            }
+        }
+
+        function audioFailure(token) {
+            if (running && token === session) {
+                soundFailed = true;
+                status.textContent = "Audio unavailable in this browser.";
+            }
+        }
+
+        function playAudio() {
+            var token = session;
+            if (soundFailed || document.hidden) { return; }
+            try {
+                var result = audio.play();
+                if (result && typeof result.then === "function") {
+                    result.then(function () {}, function () {
+                        if (!document.hidden) { audioFailure(token); }
+                    });
                 }
-            };
-            images[src].src = sources[src];
+            } catch (error) {
+                audioFailure(token);
+            }
         }
-    }
 
-    var sources = {
-        a8000000: 'images/x5n1u0041c000000.png',
-        a8ccff11: 'images/x5n1u0041cccff11.png',
-        a8ffffff: 'images/x5n1u0041cffffff.png',
-        a48000000: 'images/x5n2u0041c000000.png',
-        a48ccff11: 'images/x5n2u0041cccff11.png',
-        a48ffffff: 'images/x5n2u0041cffffff.png',
-        a208000000: 'images/x5n3u0041c000000.png',
-        a208ccff11: 'images/x5n3u0041cccff11.png',
-        a208ffffff: 'images/x5n3u0041cffffff.png',
-        a1008000000: 'images/x5n4u0041c000000.png',
-        a1008ccff11: 'images/x5n4u0041cccff11.png',
-        a1008ffffff: 'images/x5n4u0041cffffff.png',
-        d8000000: 'images/x5n1u0044c000000.png',
-        d8ccff11: 'images/x5n1u0044cccff11.png',
-        d8ffffff: 'images/x5n1u0044cffffff.png',
-        d48000000: 'images/x5n2u0044c000000.png',
-        d48ccff11: 'images/x5n2u0044cccff11.png',
-        d48ffffff: 'images/x5n2u0044cffffff.png',
-        d208000000: 'images/x5n3u0044c000000.png',
-        d208ccff11: 'images/x5n3u0044cccff11.png',
-        d208ffffff: 'images/x5n3u0044cffffff.png',
-        d1008000000: 'images/x5n4u0044c000000.png',
-        d1008ccff11: 'images/x5n4u0044cccff11.png',
-        d1008ffffff: 'images/x5n4u0044cffffff.png',
-        h8000000: 'images/x5n1u0048c000000.png',
-        h8ccff11: 'images/x5n1u0048cccff11.png',
-        h8ffffff: 'images/x5n1u0048cffffff.png',
-        h48000000: 'images/x5n2u0048c000000.png',
-        h48ccff11: 'images/x5n2u0048cccff11.png',
-        h48ffffff: 'images/x5n2u0048cffffff.png',
-        h208000000: 'images/x5n3u0048c000000.png',
-        h208ccff11: 'images/x5n3u0048cccff11.png',
-        h208ffffff: 'images/x5n3u0048cffffff.png',
-        h1008000000: 'images/x5n4u0048c000000.png',
-        h1008ccff11: 'images/x5n4u0048cccff11.png',
-        h1008ffffff: 'images/x5n4u0048cffffff.png'
-    };
-
-    function draw()
-    {
-        var color = choose(colors);
-        c.fillStyle = color;
-        var colorsans = color.slice(1);
-        var d = choose(sizes) ;
-        var l = choose(chars);
-        var w = d;
-        var h = d;
-        var x = Math.round((Math.random() * (width + w) - w) / 8) * 8;
-        var y = Math.round((Math.random() * (height + h) - h) / 8) * 8;
-        var q = l + d + colorsans;
-
-        if(Math.random() > .125)
-        {
-            c.drawImage(images[q], x/ratio, y/ratio, w/ratio, h/ratio);
+        function frame(time) {
+            pending = null;
+            if (!running || document.hidden) { resetClock(); return; }
+            repeatAudio();
+            if (lastTime !== null) {
+                var delta = Math.max(0, time - lastTime);
+                // No burst of catch-up marks after a suspension or slow frame.
+                elapsed = delta > 250 ? 0 : elapsed + delta;
+                if (elapsed + 0.001 >= FRAME) {
+                    draw();
+                    elapsed = Math.max(0, elapsed - FRAME) % FRAME;
+                }
+            }
+            lastTime = time;
+            schedule();
         }
-        else
-        {
-            c.fillRect(x/ratio, y/ratio, w/ratio, h/ratio);
+
+        function start() {
+            if (!ready || running || failed) { return; }
+            running = true;
+            session++;
+            soundFailed = false;
+            status.textContent = "";
+            artwork.className = "running";
+            artwork.setAttribute("aria-label", "Stop artwork");
+            width = height = 0;
+            resize();
+            try { audio.currentTime = 0; } catch (error) {}
+            // Called directly from the native user activation for mobile audio.
+            playAudio();
+            if (window.navigator && window.navigator.audioSession) {
+                try { window.navigator.audioSession.type = "playback"; } catch (error) {}
+            }
+            if (!document.hidden) { draw(); }
+            resetClock();
+            schedule();
         }
-    }
 
-    function animate(canvas, lastTime)
-    {
-        var date = new Date();
-        var time = date.getTime();
-        var timeDiff = time - lastTime;
-        lastTime = time;
-
-        /*if(!audio.paused && !audio.ended && 0 < audio.currentTime)
-        {
-            audio.stop();
-        }*/
-
-        if(audio.currentTime > 1)
-        {
+        function stop() {
+            if (!running) { return; }
+            running = false;
+            session++;
+            cancel();
             audio.pause();
-            audio.currentTime = 0;
+            try { audio.currentTime = 0; } catch (error) {}
+            artwork.className = "";
+            artwork.setAttribute("aria-label", "Play artwork");
         }
 
-        if(audio.currentTime === 0)
-        {
-            audio.play();
+        function visibilityChanged() {
+            if (!running) { return; }
+            if (document.hidden) {
+                cancel();
+                audio.pause();
+            } else {
+                resetClock();
+                playAudio();
+                schedule();
+            }
         }
 
-        draw();
+        function loadImages() {
+            var remaining = 36;
+            function load(key, url) {
+                var image = new Image();
+                images[key] = image;
+                image.onload = function () {
+                    image.onload = image.onerror = null;
+                    remaining--;
+                    if (!remaining && !failed) {
+                        ready = true;
+                        artwork.disabled = false;
+                        status.textContent = "";
+                    }
+                };
+                image.onerror = function () {
+                    image.onload = image.onerror = null;
+                    failed = true;
+                    status.textContent = "A glyph image could not be loaded. Reload to retry.";
+                };
+                image.src = url;
+            }
+            for (var letter in letters) {
+                if (!Object.prototype.hasOwnProperty.call(letters, letter)) { continue; }
+                for (var i = 0; i < sizes.length; i++) {
+                    for (var j = 0; j < colors.length; j++) {
+                        var hex = colors[j].slice(1);
+                        load(letter + sizes[i] + hex,
+                            "images/x5n" + (i + 1) + "u" + letters[letter] + "c" + hex + ".png");
+                    }
+                }
+            }
+        }
 
-        requestAnimFrame(function(){
-            animate(canvas, timeDiff);
-        });
-    }
+        try { context = canvas.getContext && canvas.getContext("2d"); } catch (error) {}
+        if (!context) {
+            status.textContent = "Requires Canvas 2D support.";
+            return;
+        }
 
-    window.onclick = function(){
-        var body = document.body;
-        var html = document.documentElement;
-        height = Math.max(body.scrollHeight, body.offsetHeight, html.clientHeight, html.scrollHeight, html.offsetHeight);
-        width = Math.max(body.scrollWidth, body.offsetWidth, html.clientWidth, html.scrollWidth, html.offsetWidth);
-
-        audio = document.getElementById('sound1');
-
-        canvas = document.getElementById('content');
-        c = canvas.getContext('2d');
-
-        devicePixelRatio = window.devicePixelRatio || 1
-        backingStoreRatio = c.webkitBackingStorePixelRatio ||
-            c.mozBackingStorePixelRatio ||
-            c.msBackingStorePixelRatio ||
-            c.oBackingStorePixelRatio ||
-            c.backingStorePixelRatio || 1
-
-        ratio = devicePixelRatio / backingStoreRatio;
-
-        // Remove start button.
-        knop.parentNode.removeChild(knop);
-
-        canvas.width = width * ratio;
-        canvas.height = height * ratio;
-        canvas.style.width = width + 'px';
-        canvas.style.height = height + 'px';
-
-        c.scale(ratio, ratio);
-
-        loadImages(sources, function(images) {
-            //c.drawImage(images.darthVader, 100, 30, 200, 137);
-            //c.drawImage(images.yoda, 350, 55, 93, 104);
-        });
-
-        var date = new Date();
-        var time = date.getTime();
-        animate(time);
-    };
-
-
-    function choose(array)
-    {
-        return array[Math.floor(Math.random()*array.length)];
-    }
-
-    window.requestAnimFrame = (function(callback){
-        return window.requestAnimationFrame ||
-            window.webkitRequestAnimationFrame ||
-            window.mozRequestAnimationFrame ||
-            window.oRequestAnimationFrame ||
-            window.msRequestAnimationFrame ||
-            function(callback){
-                window.setTimeout(callback, 1000/24);
-            };
-    })();
-
-    window.onload = function(){
-        knop = document.getElementById("start");
-        knop.ontouchstart = window.onclick;
-    };
-
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-
-    gtag('config', 'UA-6227584-61');
-
+        artwork.onclick = function () {
+            if (running) { stop(); } else { start(); }
+        };
+        document.onkeydown = function (event) {
+            event = event || window.event;
+            if (running && (event.key === "Escape" || event.keyCode === 27)) {
+                stop();
+            }
+        };
+        audio.ontimeupdate = repeatAudio;
+        if (window.addEventListener) {
+            window.addEventListener("resize", function () { if (running) { resize(); } }, false);
+            document.addEventListener("visibilitychange", visibilityChanged, false);
+        } else {
+            window.onresize = function () { if (running) { resize(); } };
+        }
+        loadImages();
+    }());
 </script>
 </body>
 </html>
